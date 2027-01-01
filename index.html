@@ -687,7 +687,7 @@ function render(scrollTo) {
     const vn = document.createElement('span'); vn.className = 'vn'; vn.textContent = i;
     const tx = document.createElement('span'); tx.textContent = VERSES[s + i - 1];
     const ck = document.createElement('button'); ck.type = 'button'; ck.className = 'vchk'; ck.setAttribute('role', 'checkbox');
-    ck.setAttribute('aria-label', i + '절 완료'); ck.setAttribute('aria-checked', vchkSet.has(i));
+    ck.setAttribute('aria-label', i + '절에서 멈춤 표시'); ck.setAttribute('aria-checked', vchkSet.has(i));
     li.append(ck, vn, tx);
     if (altCh) {
       const a = document.createElement('span'); a.className = 'alt';
@@ -1402,7 +1402,7 @@ const TOURS = {
     ['#fsUp', '글자 크기', '큰 가를 누르면 글자가 커져요.'],
     ['#copyToggle', '필사하기', '회색 글씨를 따라 쓰며 읽어요.'],
     ['#recToggle', '녹음 시작', '소리 내어 읽는 내 목소리를 녹음해요.'],
-    ['#v1 .vchk', '절 체크', '읽은 절을 하나씩 표시해요.'],
+    ['#v1 .vchk', '멈춘 곳 표시', '읽다가 중간에 멈추면 여기에 체크해 두세요.\n다음에 어디부터 읽을지 알 수 있어요.'],
     ['#seal', '완료 도장', '다 읽고 누르면 도장이 찍혀요!\n다시 누르면 지워져요.', 1],
     ['#boardLink', '도장판', '모은 도장을 한눈에 봐요. 30개면 완성!'],
     ['#rec', '낭독 녹음', '저장한 녹음을 모임에 올리고\n다른 사람의 낭독도 들어요.'],
