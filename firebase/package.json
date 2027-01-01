@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "scripts": { "build": "esbuild entry.js --bundle --minify --format=iife --target=es2020 --define:EMULATOR=false --outfile=../firebase.js" },
+  "dependencies": { "firebase": "13.5.1" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}
