@@ -294,6 +294,7 @@ main{max-width:calc(var(--fs) * 34);margin:0 auto;padding:28px max(20px,env(safe
     <div class="toggles">
       <button class="alt-toggle" id="altToggle" aria-pressed="true" hidden><i aria-hidden="true"></i>새번역 함께 보기</button>
       <button class="alt-toggle" id="copyToggle" aria-pressed="false"><i aria-hidden="true"></i>필사하기</button>
+      <button class="alt-toggle" id="recToggle" aria-pressed="false"><i aria-hidden="true"></i><span>녹음 시작</span></button>
       <div class="seg" id="copySrc" role="group" aria-label="따라 쓸 번역" hidden><button data-src="alt" aria-pressed="true">새번역</button><button data-src="krv" aria-pressed="false">개역한글</button></div>
       <p class="copy-sum" id="copySum" hidden></p>
     </div>
@@ -852,6 +853,12 @@ $('recSend').onclick = async () => {
 };
 // 바로 녹음하기
 let recStarting = false;
+function recMark(on) { $('recLive').hidden = !on; $('recToggle').setAttribute('aria-pressed', on); $('recToggle').lastElementChild.textContent = on ? '녹음 끝내기' : '녹음 시작'; }
+$('recToggle').onclick = () => {
+  if (!recMic) recStart();
+  else if (recMic.mr) recStop();
+  else { $('rec').scrollIntoView({ block: 'center' }); toast('앞서 한 녹음을 먼저 저장하거나 취소해 주세요'); }
+};
 async function recStart() {
   if (recMic || recStarting) return;
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)) {
@@ -869,7 +876,7 @@ async function recStart() {
     mr.onstop = () => {
       clearInterval(timer); stream.getTracks().forEach(t => t.stop());
       if (lock) lock.release().catch(() => {});
-      $('recLive').hidden = true;
+      recMark(false);
       if (!parts.length) { recMic = null; toast('녹음된 소리가 없습니다. 다시 해 주세요'); renderRecording(); return; }
       const type = (mr.mimeType || parts[0].type || 'audio/mp4').split(';')[0];
       recMic = { b, c };
@@ -883,7 +890,7 @@ async function recStart() {
     $('recName').textContent = label(b, c) + ' 낭독 녹음';
     const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); $('recTime').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
     tick(); timer = setInterval(tick, 500);
-    recShow('recLiveBox'); $('recLive').hidden = false;
+    recShow('recLiveBox'); recMark(true);
     if (cur.b === b && cur.c === c) window.scrollTo(0, 0);
     try { if (navigator.wakeLock) { lock = await navigator.wakeLock.request('screen'); if (mr.state === 'inactive') lock.release(); } } catch {}
   } catch (e) {
