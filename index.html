@@ -396,6 +396,8 @@ main{max-width:calc(var(--fs) * 34);margin:0 auto;padding:28px max(20px,env(safe
   <div class="row"><button class="btn" id="bkSave" type="button">백업 파일 저장</button><button class="btn" id="bkLoad" type="button">백업 불러오기</button></div>
   <input type="file" id="bkFile" accept=".json,application/json" hidden>
   <p class="hint">도장 기록, 멈춘 곳 표시, 필사한 글, 설정을 담아요. 녹음은 들어가지 않아요.</p>
+  <h3>도움말</h3>
+  <div class="row"><button class="btn" id="confHelp" type="button">사용법 보기</button></div>
   <h3></h3>
   <form method="dialog" class="row"><button class="btn">닫기</button></form>
 </dialog>
@@ -1532,7 +1534,7 @@ const TOURS = {
     ['#rec', '낭독 녹음', '저장한 녹음을 모임에 올리고\n다른 사람의 낭독도 들어요.'],
     ['#shareBtn', '링크 복사', '지금 읽는 장을 카톡으로 보낼 수 있어요.'],
     ['#recBtn', '함께 읽은 기록', "어느 장을 누가 읽었는지 봐요.\n'사용법 보기'도 여기 있어요."],
-    ['#setBtn', '설정', '색상을 고르고\n백업을 여기서 해요.']
+    ['#setBtn', '설정', '색상 고르기, 백업,\n사용법 다시 보기를 여기서 해요.']
   ]
 };
 let touring = false;
@@ -1581,6 +1583,7 @@ function tour(name, force) {
   document.body.append(root); next(); if (touring) q('.go').focus({ preventScroll: true });
 }
 $('helpBtn').onclick = () => { closeSheet(); tour('main', true); };
+$('confHelp').onclick = () => { $('conf').close(); tour('main', true); };
 
 $('sheet').addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeSheet(); return; }
