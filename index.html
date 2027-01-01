@@ -1200,11 +1200,9 @@ function renderBoard() {
 }
 $('boardLink').onclick = () => openSheet('board');
 
-function fmtDate(ms) {
-  const d = new Date(ms); if (isNaN(d)) return '';
-  const now = new Date();
-  const md = (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
-  return d.getFullYear() === now.getFullYear() ? md : d.getFullYear() + '년 ' + md;
+function fmtDate(ms) { // 1.1 처럼 월.일만
+  const d = new Date(ms);
+  return isNaN(d) ? '' : (d.getMonth() + 1) + '.' + d.getDate();
 }
 function renderSeal(pressed) {
   const k = key(cur.b, cur.c), r = myRead(), done = k in r;
