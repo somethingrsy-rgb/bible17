@@ -308,6 +308,11 @@ main{max-width:calc(var(--fs) * 34);margin:0 auto;padding:28px max(20px,env(safe
 .person .last b{display:block;color:var(--cover-ink);font:700 16px/1.35 var(--serif)}
 .person .cnt{text-align:right;font:700 22px/1 var(--serif);font-variant-numeric:tabular-nums}
 .person .cnt small{display:block;font:400 12px/1.4 var(--sans);color:var(--cover-ink-2)}
+.person.by-ch{grid-template-columns:8em minmax(0,1fr)}
+.by-ch .last{white-space:pre-line}
+.person .who{display:flex;flex-wrap:wrap;gap:8px}
+.person .who .nm{white-space:normal;overflow-wrap:anywhere}
+.more-ch{justify-self:center;min-height:44px;padding:0 20px;border:1px solid rgb(255 255 255 / .3);border-radius:999px;background:transparent;color:var(--cover-ink);font:600 14px/1 var(--sans);cursor:pointer}
 .empty{padding:22px;border:1px dashed rgb(255 255 255 / .3);border-radius:6px;color:var(--cover-ink-2);line-height:1.6}
 
 .toast{position:fixed;left:50%;bottom:calc(var(--bar) + 16px + env(safe-area-inset-bottom));z-index:50;transform:translate(-50%,8px);opacity:0;background:var(--ink);color:var(--paper);padding:11px 16px;border-radius:8px;font-size:15px;max-width:calc(100vw - 32px);transition:opacity .2s,transform .3s var(--ease);pointer-events:none}
@@ -1209,13 +1214,14 @@ function renderTogether() {
   $('togetherNote').textContent = ids.length ? '' : '아직 이 장에 도장을 찍은 사람이 없습니다.';
   $('togetherNote').hidden = !!ids.length;
 }
+let recShown = 30; // 함께 읽은 기록에 한 번에 보여 줄 장 수
 function renderRec() {
   const intro = $('recIntro'), ul = $('people');
   const msg = {
     wait: '모임 기록을 불러오는 중입니다…',
     slow: '모임 기록에 아직 연결되지 않았습니다. 인터넷 연결을 확인해 주세요. 내 도장은 이 기기에 저장됩니다.',
     off: '모임 기록에 연결하지 못했습니다. 페이지를 새로 고쳐 주세요. 내 도장은 이 기기에 저장됩니다.',
-    on: '모임 사람들이 도장을 찍은 장 수와 마지막으로 읽은 곳입니다. 내 이름과 읽은 장도 모임 사람들에게 보입니다.'
+    on: '장마다 도장을 찍은 사람들입니다. 최근에 읽은 장이 위에 나옵니다. 내 이름과 읽은 장도 모임 사람들에게 보입니다.'
   };
   intro.textContent = msg[shared.state]; renderMe();
   if (shared.state !== 'on') {
@@ -1224,30 +1230,34 @@ function renderRec() {
     d.textContent = '이 기기에서 도장을 찍은 장: ' + n + '장 / 1,189장';
     ul.replaceChildren(d); return;
   }
-  const rows = [...shared.docs.entries()].map(([id, d]) => {
-    const c = id === shared.me ? myRead() : (d.c || {});
-    let lastK = '', lastT = 0;
-    for (const [k, t] of Object.entries(c)) if (+t > lastT) { lastT = +t; lastK = k; }
-    return { id, n: Object.keys(c).length, lastK, lastT };
-  }).filter(r => r.n > 0).sort((a, b) => b.lastT - a.lastT);
+  const byCh = new Map(); // 'pro-1' -> [[계정, 완료 시각], …]
+  for (const [id, d] of shared.docs) for (const [k, t] of Object.entries(id === shared.me ? myRead() : d.c || {})) {
+    if (!byCh.has(k)) byCh.set(k, []);
+    byCh.get(k).push([id, +t]);
+  }
+  const rows = [...byCh].map(([k, who]) => { who.sort((a, b) => a[1] - b[1]); return { p: parseHash(k), who, t: who[who.length - 1][1] }; })
+    .filter(x => x.p).sort((a, b) => b.t - a.t);
   if (!rows.length) {
     const d = document.createElement('li'); d.className = 'empty';
     d.textContent = '아직 도장을 찍은 사람이 없습니다. 장 끝의 도장을 눌러 첫 기록을 남겨 보세요.';
     ul.replaceChildren(d); return;
   }
-  ul.replaceChildren(...rows.map(r => {
-    const li = document.createElement('li'); li.className = 'person';
-    const nm = document.createElement('span'); nm.className = 'nm';
-    nm.textContent = nameOf(r.id);
+  const items = rows.slice(0, recShown).map(x => {
+    const li = document.createElement('li'); li.className = 'person by-ch';
     const last = document.createElement('div'); last.className = 'last';
-    const p = parseHash(r.lastK); const b = document.createElement('b');
-    b.textContent = p ? label(p.b, p.c) : '';
-    last.append(b, document.createTextNode(fmtDate(r.lastT) + ' 마지막 완료'));
-    const cnt = document.createElement('div'); cnt.className = 'cnt';
-    cnt.textContent = r.n.toLocaleString('ko-KR'); const sm = document.createElement('small'); sm.textContent = '장 완료';
-    cnt.appendChild(sm);
-    li.append(nm, last, cnt); return li;
-  }));
+    const b = document.createElement('b'); b.textContent = label(x.p.b, x.p.c);
+    last.append(b, document.createTextNode(x.who.length + '명\n' + fmtDate(x.t)));
+    const who = document.createElement('div'); who.className = 'who';
+    who.append(...x.who.map(([id]) => { const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = nameOf(id); return nm; }));
+    li.append(last, who); return li;
+  });
+  if (rows.length > recShown) {
+    const li = document.createElement('li'), more = document.createElement('button');
+    li.style.display = 'grid'; more.className = 'more-ch'; more.type = 'button'; more.textContent = '더 보기 (' + (rows.length - recShown) + '장)';
+    more.onclick = () => { recShown += 30; renderRec(); };
+    li.append(more); items.push(li);
+  }
+  ul.replaceChildren(...items);
 }
 // t 가 null 이면 도장을 지운다. 연결이 끊겨 있으면 파이어베이스가 기억했다가 나중에 올린다
 function saveShared(k, t) {
@@ -1397,7 +1407,7 @@ const TOURS = {
     ['#boardLink', '도장판', '모은 도장을 한눈에 봐요. 30개면 완성!'],
     ['#rec', '낭독 녹음', '저장한 녹음을 모임에 올리고\n다른 사람의 낭독도 들어요.'],
     ['#shareBtn', '링크 복사', '지금 읽는 장을 카톡으로 보낼 수 있어요.'],
-    ['#recBtn', '함께 읽은 기록', "누가 어디까지 읽었는지 봐요.\n'사용법 보기'도 여기 있어요."]
+    ['#recBtn', '함께 읽은 기록', "어느 장을 누가 읽었는지 봐요.\n'사용법 보기'도 여기 있어요."]
   ]
 };
 let touring = false;
