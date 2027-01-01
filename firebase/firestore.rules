@@ -1,1 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 계정 주소 앞부분이 그 사람의 key 다 (entry.js 의 keyOf)
+    function isOurs() { return request.auth != null && request.auth.token.email.matches('^u[a-z2-7]+@bible17[.]firebaseapp[.]com$'); }
+    function myKey() { return request.auth.token.email.split('@')[0]; }
+    function joinPath() { return /databases/$(database)/documents/joins/$(myKey()); }
+    function isMember() { return isOurs() && exists(joinPath()) && get(joinPath()).data.uid == request.auth.uid; }
 
+    // 모임 비밀번호는 config/join 문서의 code 칸에 콘솔에서만 적는다. 아무도 읽을 수 없다.
+    match /joins/{key} {
+      allow create, update: if isOurs() && key == myKey()
+        && request.resource.data.keys().hasOnly(['uid', 'code'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.code is string && request.resource.data.code.size() > 0
+        && request.resource.data.code == get(/databases/$(database)/documents/config/join).data.code;
+    }
+    match /members/{key} {
+      allow read: if isMember();
+      allow create, update: if isMember() && key == myKey()
+        && request.resource.data.keys().hasOnly(['n', 'c', 'u'])
+        && request.resource.data.n is string && request.resource.data.n.size() > 0 && request.resource.data.n.size() <= 12
+        && request.resource.data.c is map && request.resource.data.c.size() <= 1189
+        && request.resource.data.u is number;
+    }
+    match /recs/{id} {
+      allow read: if isMember();
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['k', 'by', 'n', 't', 'size'])
+        && request.resource.data.by == myKey()
+        && request.resource.data.k.matches('^[a-z0-9]+-[0-9]+$')
+        && id == request.resource.data.k + '_' + myKey()
+        && request.resource.data.n is string && request.resource.data.n.size() <= 12
+        && request.resource.data.t is number && request.resource.data.size is number;
+      allow delete: if isMember() && id.split('_')[1] == myKey();
+    }
+  }
+}
