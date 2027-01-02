@@ -7,8 +7,10 @@ service firebase.storage {
         && request.auth.token.email.matches('^u[a-z2-7]+@bible17[.]firebaseapp[.]com$')
         && firestore.get(/databases/(default)/documents/joins/$(myKey())).data.uid == request.auth.uid;
     }
+    // 녹음은 같은 목장 사람만 듣는다. g 칸이 없으면 처음 목장('main')이다
+    function groupOf(k) { return firestore.get(/databases/(default)/documents/joins/$(k)).data.get('g', 'main'); }
     match /rec/{key}/{chapter} {
-      allow get: if isMember();
+      allow get: if isMember() && groupOf(key) == groupOf(myKey());
       allow create, update: if isMember() && key == myKey()
         && request.resource.size < 30 * 1024 * 1024
         && request.resource.contentType.matches('audio/.*')

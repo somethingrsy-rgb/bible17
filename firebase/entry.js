@@ -6,7 +6,7 @@ import {
 } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
-  collection, doc, query, where, onSnapshot, setDoc, deleteDoc, deleteField
+  collection, doc, getDoc, query, where, onSnapshot, setDoc, deleteDoc, deleteField
 } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator, ref, uploadBytesResumable, getDownloadURL, deleteObject } from 'firebase/storage';
 
@@ -48,12 +48,47 @@ onAuthStateChanged(auth, () => { ready = true; emit(); });
 async function during(fn) { busy = true; try { return await fn(); } finally { busy = false; emit(); } }
 const keepMode = keep => setPersistence(auth, keep ? indexedDBLocalPersistence : browserSessionPersistence);
 
-const mine = () => doc(db, 'members', me());
+// 목장(모임) 나누기. 처음 목장('main')은 맨 위의 members·recs 를 그대로 쓰고, 새 목장은 groups/{이름}/ 아래에 따로 둔다
+const groupKey = () => 'bible.g.' + (auth.currentUser && auth.currentUser.uid);
+const saveGroup = g => { try { localStorage.setItem(groupKey(), g); } catch {} };
+let found = null; // {uid, p: Promise<목장 이름>}
+function group() {
+  const uid = auth.currentUser && auth.currentUser.uid;
+  if (found && found.uid === uid) return found.p;
+  let saved = null; try { saved = localStorage.getItem(groupKey()); } catch {}
+  const p = saved ? Promise.resolve(saved) : getDoc(doc(db, 'joins', me())).then(s => {
+    const g = (s.exists() && s.data().g) || 'main'; saveGroup(g); return g;
+  }, () => { found = null; return 'main'; }); // 규칙을 바꾸기 전이거나 연결이 안 될 때
+  found = { uid, p };
+  return p;
+}
+const col = (g, name) => g === 'main' ? collection(db, name) : collection(db, 'groups', g, name);
+const at = (g, name, id) => doc(col(g, name), id);
+// 목장을 알아낸 뒤에 지켜보기 시작한다
+function later(start, err) {
+  let stop = null, dead = false;
+  group().then(g => { if (!dead) stop = start(g); }).catch(err);
+  return () => { dead = true; if (stop) stop(); };
+}
+// 모임 비밀번호로 목장에 들어간다. 처음 목장 비밀번호가 아니면 codes/{비밀번호} 에서 목장 이름을 찾는다
+async function enter(code) {
+  const uid = auth.currentUser.uid, mineJoin = doc(db, 'joins', me());
+  found = null;
+  try { await setDoc(mineJoin, { uid, code }); saveGroup('main'); return; }
+  catch (e) {
+    if (e.code !== 'permission-denied' || code.includes('/')) throw e;
+    let s = null; try { s = await getDoc(doc(db, 'codes', code)); } catch {}
+    const g = s && s.exists() && s.data().g;
+    if (!g) throw e;
+    await setDoc(mineJoin, { uid, code, g }); saveGroup(g);
+  }
+}
 window.FB = {
   onUser(cb) { userCb = cb; emit(); },
   login: (name, pw, keep) => during(async () => {
     await keepMode(keep);
     await signInWithEmailAndPassword(auth, keyOf(name) + DOMAIN, pw);
+    found = null; try { localStorage.removeItem(groupKey()); } catch {} // 목장을 다시 확인한다
   }),
   join: (name, pw, code, keep) => during(async () => {
     await keepMode(keep);
@@ -67,7 +102,7 @@ window.FB = {
       try { await signInWithEmailAndPassword(auth, email, pw); }
       catch (e2) { throw /credential|password/.test(e2.code) ? fail('name-taken') : e2; }
     }
-    try { await setDoc(doc(db, 'joins', me()), { uid: auth.currentUser.uid, code: code.normalize('NFC').trim() }); }
+    try { await enter(code.normalize('NFC').trim()); }
     catch (e) {
       try { if (fresh) await deleteUser(auth.currentUser); } catch {}
       try { await signOut(auth); } catch {}
@@ -75,20 +110,20 @@ window.FB = {
     }
   }),
   logout: () => signOut(auth),
-  watchMembers: (cb, err) => onSnapshot(collection(db, 'members'), { includeMetadataChanges: true }, s =>
-    cb(new Map(s.docs.map(d => [d.id, d.data()])), s.metadata.fromCache), err),
+  watchMembers: (cb, err) => later(g => onSnapshot(col(g, 'members'), { includeMetadataChanges: true }, s =>
+    cb(new Map(s.docs.map(d => [d.id, d.data()])), s.metadata.fromCache), err), err),
   // c: { 'gen-1': 시각 } 를 내 기록에 더한다. 값이 null 이면 지운다
-  stamp: (n, c) => setDoc(mine(), { n, u: Date.now(), c: Object.fromEntries(Object.entries(c).map(([k, t]) => [k, t == null ? deleteField() : t])) }, { merge: true }),
-  watchRecs: (k, cb, err) => onSnapshot(query(collection(db, 'recs'), where('k', '==', k)), s => cb(s.docs.map(d => d.data())), err),
+  stamp: (n, c) => group().then(g => setDoc(at(g, 'members', me()), { n, u: Date.now(), c: Object.fromEntries(Object.entries(c).map(([k, t]) => [k, t == null ? deleteField() : t])) }, { merge: true })),
+  watchRecs: (k, cb, err) => later(g => onSnapshot(query(col(g, 'recs'), where('k', '==', k)), s => cb(s.docs.map(d => d.data())), err), err),
   async upload(n, k, blob, type, onProgress) {
     const by = me(), up = uploadBytesResumable(ref(files, 'rec/' + by + '/' + k), blob, { contentType: type });
     up.on('state_changed', s => onProgress(Math.round(s.bytesTransferred / s.totalBytes * 100)), () => {});
     await up;
-    await setDoc(doc(db, 'recs', k + '_' + by), { k, by, n, t: Date.now(), size: blob.size });
+    await setDoc(at(await group(), 'recs', k + '_' + by), { k, by, n, t: Date.now(), size: blob.size });
   },
   recUrl: (by, k) => getDownloadURL(ref(files, 'rec/' + by + '/' + k)),
   async unshare(k) {
     try { await deleteObject(ref(files, 'rec/' + me() + '/' + k)); } catch (e) { if (e.code !== 'storage/object-not-found') throw e; }
-    await deleteDoc(doc(db, 'recs', k + '_' + me()));
+    await deleteDoc(at(await group(), 'recs', k + '_' + me()));
   }
 };

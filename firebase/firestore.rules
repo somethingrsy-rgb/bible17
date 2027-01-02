@@ -6,33 +6,61 @@ service cloud.firestore {
     function myKey() { return request.auth.token.email.split('@')[0]; }
     function joinPath() { return /databases/$(database)/documents/joins/$(myKey()); }
     function isMember() { return isOurs() && exists(joinPath()) && get(joinPath()).data.uid == request.auth.uid; }
+    // 목장. g 칸이 없으면 처음 목장('main')이다
+    function inGroup(g) { return isMember() && get(joinPath()).data.get('g', 'main') == g; }
 
-    // 모임 비밀번호는 config/join 문서의 code 칸에 콘솔에서만 적는다. 아무도 읽을 수 없다.
+    // 처음 목장 비밀번호: config/join 문서의 code 칸.
+    // 다른 목장 비밀번호: codes 컬렉션에 "문서 ID = 비밀번호", g 칸 = 목장 이름.
+    // 둘 다 콘솔에서만 적는다. 목록으로는 아무도 읽을 수 없다.
+    match /codes/{code} {
+      allow get: if isOurs(); // 비밀번호(문서 ID)를 정확히 아는 사람만 목장 이름을 확인한다
+    }
     match /joins/{key} {
+      allow get: if isOurs() && key == myKey();
       allow create, update: if isOurs() && key == myKey()
-        && request.resource.data.keys().hasOnly(['uid', 'code'])
+        && request.resource.data.keys().hasOnly(['uid', 'code', 'g'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.code is string && request.resource.data.code.size() > 0
-        && request.resource.data.code == get(/databases/$(database)/documents/config/join).data.code;
+        && (!('g' in request.resource.data)
+          ? request.resource.data.code == get(/databases/$(database)/documents/config/join).data.code
+          : request.resource.data.g != 'main'
+            && request.resource.data.g == get(/databases/$(database)/documents/codes/$(request.resource.data.code)).data.g);
     }
-    match /members/{key} {
-      allow read: if isMember();
-      allow create, update: if isMember() && key == myKey()
-        && request.resource.data.keys().hasOnly(['n', 'c', 'u'])
+
+    function goodMember() {
+      return request.resource.data.keys().hasOnly(['n', 'c', 'u'])
         && request.resource.data.n is string && request.resource.data.n.size() > 0 && request.resource.data.n.size() <= 12
         && request.resource.data.c is map && request.resource.data.c.size() <= 1189
         && request.resource.data.u is number;
     }
-    match /recs/{id} {
-      allow read: if isMember();
-      allow create, update: if isMember()
-        && request.resource.data.keys().hasOnly(['k', 'by', 'n', 't', 'size'])
+    function goodRec(id) {
+      return request.resource.data.keys().hasOnly(['k', 'by', 'n', 't', 'size'])
         && request.resource.data.by == myKey()
         && request.resource.data.k.matches('^[a-z0-9]+-[0-9]+$')
         && id == request.resource.data.k + '_' + myKey()
         && request.resource.data.n is string && request.resource.data.n.size() <= 12
         && request.resource.data.t is number && request.resource.data.size is number;
-      allow delete: if isMember() && id.split('_')[1] == myKey();
+    }
+
+    // 처음 목장
+    match /members/{key} {
+      allow read: if inGroup('main');
+      allow create, update: if inGroup('main') && key == myKey() && goodMember();
+    }
+    match /recs/{id} {
+      allow read: if inGroup('main');
+      allow create, update: if inGroup('main') && goodRec(id);
+      allow delete: if inGroup('main') && id.split('_')[1] == myKey();
+    }
+    // 새 목장
+    match /groups/{g}/members/{key} {
+      allow read: if inGroup(g);
+      allow create, update: if inGroup(g) && key == myKey() && goodMember();
+    }
+    match /groups/{g}/recs/{id} {
+      allow read: if inGroup(g);
+      allow create, update: if inGroup(g) && goodRec(id);
+      allow delete: if inGroup(g) && id.split('_')[1] == myKey();
     }
   }
 }

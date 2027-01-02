@@ -9,5 +9,7 @@
 - `firebase/entry.js`: 연결 코드. 고친 뒤 `firebase` 폴더에서 `npm install`, `npm run build` 를 실행하면 `firebase.js` 가 다시 만들어집니다.
 - `firebase/firestore.rules`, `firebase/storage.rules`: 보안 규칙. 고치면 파이어베이스 콘솔의 규칙 탭에도 붙여 넣고 게시해야 합니다.
 - 모임 비밀번호: Firestore 의 `config/join` 문서, `code` 칸 (문자열). 콘솔에서만 바꿉니다. 바꿔도 이미 가입한 사람은 그대로 들어옵니다.
+- 목장 더 만들기: Firestore 에 `codes` 컬렉션을 만들고 **문서 ID = 그 목장의 비밀번호**, `g` 칸(문자열) = 목장 이름으로 문서를 하나 추가합니다. 비밀번호에 `/` 는 쓸 수 없고, 목장 이름 `main` 은 처음 목장이라 쓸 수 없습니다. 목장 이름은 만든 뒤에 바꾸지 마세요(기록이 그 이름 아래 저장됩니다). 새 목장의 기록은 `groups/목장이름/` 아래에 쌓입니다.
+- 이름은 모든 목장을 통틀어 하나만 쓸 수 있습니다. 같은 이름이 있으면 "김은혜B"처럼 가입합니다.
 - 비밀번호를 잊은 사람: Firestore 의 `members` 에서 `n` 이 그 이름인 문서의 ID 를 찾고, Authentication 에서 그 ID 로 시작하는 사용자를 삭제합니다. 같은 이름으로 다시 가입하면 기록이 그대로 이어집니다.
 - 모임에서 내보내기: `joins` 에서 그 사람의 문서를 지우고, Authentication 사용자도 삭제합니다.
