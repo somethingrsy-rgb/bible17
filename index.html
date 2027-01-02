@@ -1050,15 +1050,56 @@ async function recRecover() {
   let all = []; try { all = await recTx('readonly', st => st.getAll(DRAFT())); } catch {}
   if (!all || !all.length || recMic) return;
   const at = parseHash(all[0].ch); if (!at) return recDraftClear();
-  const type = (all[0].type || 'audio/mp4').split(';')[0];
+  const full = all[0].type || 'audio/mp4', type = full.split(';')[0];
   recMic = { b: at.b, c: at.c };
-  recDraftShow(new Blob(all.map(x => x.buf), { type }), type, '저장하지 못한 녹음을 되살렸어요. 들어 보고 저장해 주세요.');
+  recDraftShow(recJoin(all.map(x => x.buf), full), type, '저장하지 못한 녹음을 되살렸어요. 들어 보고 저장해 주세요.');
   $('recName').textContent = label(at.b, at.c) + ' 낭독 녹음';
   toast(label(at.b, at.c) + '의 저장 안 한 녹음이 남아 있어요. 아래 낭독 녹음에서 저장해 주세요');
 }
 setTimeout(recRecover, 800);
+// 조각을 합친다. 직접 받은 소리(wav)는 맨 앞에 파일 머리말을 붙인다
+function recJoin(parts, type) {
+  const m = /^audio\/wav;rate=(\d+)/.exec(type);
+  if (!m) return new Blob(parts, { type: type.split(';')[0] });
+  const len = parts.reduce((n, x) => n + (x.size === undefined ? x.byteLength : x.size), 0), h = new DataView(new ArrayBuffer(44)), rate = +m[1];
+  const tag = (o, s) => [...s].forEach((c, i) => h.setUint8(o + i, c.charCodeAt(0)));
+  tag(0, 'RIFF'); h.setUint32(4, 36 + len, true); tag(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); tag(36, 'data'); h.setUint32(40, len, true);
+  return new Blob([h, ...parts], { type: 'audio/wav' });
+}
+// 아이폰은 기본 녹음기(MediaRecorder)가 중간에 멈추는 일이 있어 마이크 소리를 직접 받아 적는다. 쓰는 법은 MediaRecorder 와 같다
+function PcmRecorder(stream, ac) {
+  const rate = 16000, step = ac.sampleRate / rate, src = ac.createMediaStreamSource(stream), node = ac.createScriptProcessor(4096, 1, 1);
+  let out = [], n = 0, pos = 0, sum = 0, cnt = 0;
+  const self = { stream, state: 'inactive', mimeType: 'audio/wav;rate=' + rate };
+  const flush = () => {
+    if (!n) return;
+    const pcm = new Int16Array(n); let i = 0;
+    for (const a of out) { pcm.set(a, i); i += a.length; }
+    out = []; n = 0;
+    self.ondataavailable({ data: new Blob([pcm], { type: self.mimeType }) });
+  };
+  node.onaudioprocess = e => {
+    if (self.state !== 'recording') return;
+    const x = e.inputBuffer.getChannelData(0), y = new Int16Array(Math.ceil(x.length / step) + 1); let m = 0;
+    for (let i = 0; i < x.length; i++) {
+      sum += x[i]; cnt++; pos++;
+      if (pos >= step) { pos -= step; y[m++] = Math.max(-1, Math.min(1, sum / cnt)) * 32767; sum = 0; cnt = 0; }
+    }
+    out.push(y.subarray(0, m)); n += m;
+    if (n >= rate) flush(); // 1초마다
+  };
+  ac.onstatechange = () => { if (self.state === 'recording' && ac.state !== 'running') ac.resume().catch(() => {}); };
+  self.start = () => { self.state = 'recording'; src.connect(node); node.connect(ac.destination); ac.resume().catch(() => {}); };
+  self.stop = () => {
+    if (self.state === 'inactive') return;
+    flush(); self.state = 'inactive'; src.disconnect(); node.disconnect(); ac.close().catch(() => {});
+    setTimeout(() => self.onstop(), 0);
+  };
+  return self;
+}
 function recDraftShow(blob, type, note) {
-  recFree(); recDraftFile = new File([blob], 'rec.' + (/webm/.test(type) ? 'webm' : /ogg/.test(type) ? 'ogg' : 'm4a'), { type });
+  recFree(); recDraftFile = new File([blob], 'rec.' + (/wav/.test(type) ? 'wav' : /webm/.test(type) ? 'webm' : /ogg/.test(type) ? 'ogg' : 'm4a'), { type });
   $('recDraftAudio').src = recUrl(recDraftFile);
   $('recDraftNote').textContent = note || '녹음을 들어 보고, 맞으면 저장하세요.';
   recShow('recDraft');
@@ -1190,18 +1231,20 @@ $('recToggle').onclick = () => {
 };
 async function recStart() {
   if (recMic || recStarting) return;
-  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)) {
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.MediaRecorder || window.AudioContext || window.webkitAudioContext))) {
     toast('이 화면에서는 녹음할 수 없습니다. 사파리나 크롬에서 열어 주세요'); return;
   }
   recStarting = true;
   const b = cur.b, c = cur.c;
-  let stream = null, timer = 0;
+  let stream = null, timer = 0, ac = null;
+  const AC = window.AudioContext || window.webkitAudioContext, ua = navigator.userAgent;
+  if (AC && (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1))) { ac = new AC(); ac.resume().catch(() => {}); }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
     const mime = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m));
-    const mr = new MediaRecorder(stream, Object.assign({ audioBitsPerSecond: 64000 }, mime ? { mimeType: mime } : {}));
+    const mr = ac ? PcmRecorder(stream, ac) : new MediaRecorder(stream, Object.assign({ audioBitsPerSecond: 64000 }, mime ? { mimeType: mime } : {}));
     const parts = [], t0 = Date.now(), ch = key(b, c);
-    let done = false, got = Date.now(), secs = 0;
+    let done = false;
     recWhy = ''; recByUser = false; recDraftClear();
     const finish = () => {
       if (done) return; done = true;
@@ -1212,10 +1255,10 @@ async function recStart() {
       if (!parts.length) { recMic = null; toast('녹음된 소리가 없습니다. 다시 해 주세요'); renderRecording(); return; }
       const type = (mr.mimeType || parts[0].type || 'audio/mp4').split(';')[0];
       recMic = { b, c };
-      recDraftShow(new Blob(parts, { type }), type, recByUser ? '' : $('recTime').textContent + '에서 녹음이 멈췄어요. ' + (recWhy || '휴대폰이 녹음을 중단했어요.') + ' 여기까지는 저장할 수 있어요.');
+      recDraftShow(recJoin(parts, /wav/.test(type) ? parts[0].type : type), type, recByUser ? '' : $('recTime').textContent + '에서 녹음이 멈췄어요. ' + (recWhy || '휴대폰이 녹음을 중단했어요.') + ' 여기까지는 저장할 수 있어요.');
       $('rec').scrollIntoView({ block: 'center' });
     };
-    mr.ondataavailable = e => { if (e.data && e.data.size) { got = Date.now(); parts.push(e.data); recDraftAdd(ch, parts.length, e.data); } };
+    mr.ondataavailable = e => { if (e.data && e.data.size) { parts.push(e.data); recDraftAdd(ch, parts.length, e.data); } };
     mr.onstop = finish;
     mr.onerror = () => { recWhy = '녹음 오류가 났어요.'; recStop(false); };
     mr.start(1000);
@@ -1227,9 +1270,6 @@ async function recStart() {
     $('recName').textContent = label(b, c) + ' 낭독 녹음';
     const tick = () => {
       const s = Math.floor((Date.now() - t0) / 1000);
-      // 소리 조각이 8초 넘게 안 들어오면 녹음기가 조용히 멈춘 것이다
-      if (!done && document.visibilityState === 'visible' && s > secs && s - secs < 3 && Date.now() - got > 8000) { recStop(false); return; }
-      secs = s;
       $('recTime').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
     };
     tick(); timer = setInterval(tick, 500);
@@ -1238,6 +1278,7 @@ async function recStart() {
     await recKeepAwake();
   } catch (e) {
     if (stream) stream.getTracks().forEach(t => t.stop());
+    if (ac && ac.state !== 'closed') ac.close().catch(() => {});
     const n = e && e.name;
     toast(n === 'NotAllowedError' ? '마이크를 쓸 수 없습니다. 마이크를 허용하거나 사파리·크롬에서 열어 주세요'
       : n === 'NotFoundError' ? '마이크를 찾지 못했습니다' : '녹음을 시작하지 못했습니다');
