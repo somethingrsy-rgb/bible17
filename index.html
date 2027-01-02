@@ -436,7 +436,7 @@ main{max-width:calc(var(--fs) * 34);margin:0 auto;padding:28px max(20px,env(safe
         <p>'녹음 시작'을 누르고 이 장을 소리 내어 읽어 보세요. 녹음은 먼저 이 휴대폰에 저장되고, 원하면 모임에 올릴 수 있습니다.</p>
         <div class="rec-btns" style="margin-top:10px"><button class="rbtn pri rec-start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>녹음 시작</button><label class="rbtn" for="recFile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>녹음 파일 붙이기</label></div>
       </div>
-      <div id="recLiveBox" hidden><p>녹음하고 있습니다. 다 읽으면 화면 아래 '녹음 끝내기'를 누르세요. 휴대폰 화면이 꺼지면 녹음이 멈출 수 있습니다.</p></div>
+      <div id="recLiveBox" hidden><p>녹음하고 있습니다. 다 읽으면 화면 아래 '녹음 끝내기'를 누르세요. 녹음 중에는 화면을 끄거나 카톡 같은 다른 앱으로 가지 마세요. 녹음이 끊길 수 있습니다.</p></div>
       <div id="recDraft" hidden>
         <p>녹음을 들어 보고, 맞으면 저장하세요.</p>
         <audio id="recDraftAudio" controls preload="metadata"></audio>
@@ -1088,7 +1088,10 @@ function renderGroup() {
 }
 function renderGroupList() {
   $('recNone').hidden = !!groupRecs.length; $('recNone').textContent = '아직 이 장에 올라온 녹음이 없습니다.';
-  $('recList').replaceChildren(...groupRecs.map(r => {
+  const old = new Map([...$('recList').children].map(li => [li.dataset.id, li]));
+  const items = groupRecs.map(r => {
+    const id = [r.by, r.k, r.t, r.n].join('|');
+    if (old.has(id)) return old.get(id);
     const li = document.createElement('li'), nm = document.createElement('b'), meta = document.createElement('span'), play = document.createElement('button');
     nm.textContent = String(r.n || '이름 없음').slice(0, 12); meta.className = 'rec-meta'; meta.textContent = fmtDate(r.t);
     play.className = 'rbtn'; play.textContent = '듣기';
@@ -1111,8 +1114,13 @@ function renderGroupList() {
       };
       li.append(del);
     }
+    li.dataset.id = id;
     return li;
-  }));
+  });
+  // 그대로인 줄은 건드리지 않는다 (옮기면 재생이 멈춘다)
+  const list = $('recList'), keep = new Set(items);
+  [...list.children].forEach(li => { if (!keep.has(li)) li.remove(); });
+  items.forEach((li, i) => { if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); });
 }
 const REC_TYPES = { mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', webm: 'audio/webm', aac: 'audio/aac', amr: 'audio/amr', '3gp': 'audio/3gpp' };
 $('recUp').onclick = async () => {
@@ -1128,7 +1136,17 @@ $('recUp').onclick = async () => {
   finally { recUploading = false; renderGroup(); }
 };
 // 바로 녹음하기
-let recStarting = false;
+let recStarting = false, recLock = null, recHid = false;
+async function recKeepAwake() {
+  try { if (navigator.wakeLock) { recLock = await navigator.wakeLock.request('screen'); if (!(recMic && recMic.mr && recMic.mr.state !== 'inactive')) recLock.release(); } } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') { recHid = !!(recMic && recMic.mr && recMic.mr.state === 'recording'); return; }
+  if (!recHid) return;
+  recHid = false;
+  toast('화면이 꺼지거나 다른 앱에 간 동안은 녹음이 안 됐을 수 있어요');
+  if (recMic && recMic.mr && recMic.mr.state === 'recording') recKeepAwake();
+});
 function recMark(on) { $('recLive').hidden = !on; $('recToggle').setAttribute('aria-pressed', on); $('recToggle').lastElementChild.textContent = on ? '녹음 끝내기' : '녹음 시작'; }
 $('recToggle').onclick = () => {
   if (!recMic) recStart();
@@ -1142,16 +1160,17 @@ async function recStart() {
   }
   recStarting = true;
   const b = cur.b, c = cur.c;
-  let stream = null, lock = null, timer = 0;
+  let stream = null, timer = 0;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
     const mime = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m));
     const mr = new MediaRecorder(stream, Object.assign({ audioBitsPerSecond: 64000 }, mime ? { mimeType: mime } : {}));
     const parts = [], t0 = Date.now();
     mr.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
     mr.onstop = () => {
       clearInterval(timer); stream.getTracks().forEach(t => t.stop());
-      if (lock) lock.release().catch(() => {});
+      if (recLock) recLock.release().catch(() => {});
+      recLock = null;
       recMark(false);
       if (!parts.length) { recMic = null; toast('녹음된 소리가 없습니다. 다시 해 주세요'); renderRecording(); return; }
       const type = (mr.mimeType || parts[0].type || 'audio/mp4').split(';')[0];
@@ -1160,7 +1179,11 @@ async function recStart() {
       $('recDraftAudio').src = recUrl(recDraftFile);
       recShow('recDraft'); $('rec').scrollIntoView({ block: 'center' });
     };
-    mr.start(1000);
+    mr.start();
+    stream.getAudioTracks().forEach(tr => {
+      tr.onended = () => toast('전화나 다른 앱이 마이크를 써서 녹음이 멈췄어요. 들어 보고 다시 해 주세요');
+      tr.onmute = () => toast('마이크가 잠시 끊겼어요');
+    });
     recMic = { b, c, mr };
     $('recAudio').pause(); $('recDraftAudio').pause();
     $('recName').textContent = label(b, c) + ' 낭독 녹음';
@@ -1168,7 +1191,7 @@ async function recStart() {
     tick(); timer = setInterval(tick, 500);
     recShow('recLiveBox'); recMark(true);
     if (cur.b === b && cur.c === c) window.scrollTo(0, 0);
-    try { if (navigator.wakeLock) { lock = await navigator.wakeLock.request('screen'); if (mr.state === 'inactive') lock.release(); } } catch {}
+    await recKeepAwake();
   } catch (e) {
     if (stream) stream.getTracks().forEach(t => t.stop());
     const n = e && e.name;
